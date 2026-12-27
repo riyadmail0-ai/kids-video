@@ -2,16 +2,22 @@
 package com.kidsvideo.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
+import android.database.Cursor
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.MediaItem
@@ -27,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var playerView: PlayerView
     private lateinit var emptyMessage: TextView
     private lateinit var addButton: TextView
+    private lateinit var libraryButton: TextView
 
     private var player: ExoPlayer? = null
 
@@ -117,6 +124,30 @@ class MainActivity : Activity() {
             )
         )
 
+        val buttonSize = (52 * resources.displayMetrics.density).toInt()
+        val margin = (16 * resources.displayMetrics.density).toInt()
+
+        libraryButton = TextView(this).apply {
+            text = "☰"
+            textSize = 27f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x99000000.toInt())
+            contentDescription = "Video library"
+            elevation = 12f
+            setOnClickListener {
+                showVideoLibrary()
+            }
+        }
+
+        val libraryParams = FrameLayout.LayoutParams(
+            buttonSize,
+            buttonSize,
+            Gravity.TOP or Gravity.START
+        )
+        libraryParams.setMargins(margin, margin, 0, 0)
+        root.addView(libraryButton, libraryParams)
+
         addButton = TextView(this).apply {
             text = "+"
             textSize = 30f
@@ -131,17 +162,13 @@ class MainActivity : Activity() {
             }
         }
 
-        val buttonSize = (52 * resources.displayMetrics.density).toInt()
-        val margin = (16 * resources.displayMetrics.density).toInt()
-
-        val buttonParams = FrameLayout.LayoutParams(
+        val addParams = FrameLayout.LayoutParams(
             buttonSize,
             buttonSize,
             Gravity.TOP or Gravity.END
         )
-        buttonParams.setMargins(0, margin, margin, 0)
-
-        root.addView(addButton, buttonParams)
+        addParams.setMargins(0, margin, margin, 0)
+        root.addView(addButton, addParams)
 
         setContentView(root)
         updateEmptyState()
@@ -242,6 +269,148 @@ class MainActivity : Activity() {
                 Toast.LENGTH_SHORT
             ).show()
         }
+    }
+
+    private fun showVideoLibrary() {
+        if (videos.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("My Videos")
+                .setMessage("No videos added yet.")
+                .setPositiveButton("Close", null)
+                .show()
+            return
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 8, 16, 8)
+        }
+
+        val scrollView = ScrollView(this).apply {
+            addView(container)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("My Videos (${videos.size})")
+            .setView(scrollView)
+            .setNegativeButton("Close", null)
+            .create()
+
+        videos.forEachIndexed { index, video ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(4, 10, 4, 10)
+            }
+
+            val name = TextView(this).apply {
+                text = getVideoName(Uri.parse(video))
+                textSize = 15f
+                setTextColor(Color.BLACK)
+                maxLines = 2
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            }
+
+            val removeButton = Button(this).apply {
+                text = "Remove"
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Remove video?")
+                        .setMessage(
+                            "Remove this video from Kids Video? " +
+                            "The original file will remain on your phone."
+                        )
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Remove") { _, _ ->
+                            removeVideo(index)
+                            dialog.dismiss()
+                            if (videos.isNotEmpty()) {
+                                showVideoLibrary()
+                            }
+                        }
+                        .show()
+                }
+            }
+
+            row.addView(name)
+            row.addView(removeButton)
+            container.addView(row)
+
+            val divider = View(this).apply {
+                setBackgroundColor(0xFFDDDDDD.toInt())
+            }
+
+            container.addView(
+                divider,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    1
+                )
+            )
+        }
+
+        dialog.show()
+    }
+
+    private fun getVideoName(uri: Uri): String {
+        var result: String? = null
+        var cursor: Cursor? = null
+
+        try {
+            cursor = contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )
+
+            if (cursor != null && cursor.moveToFirst()) {
+                val column = cursor.getColumnIndex(
+                    OpenableColumns.DISPLAY_NAME
+                )
+                if (column >= 0) {
+                    result = cursor.getString(column)
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            cursor?.close()
+        }
+
+        return result ?: "Video"
+    }
+
+    private fun removeVideo(index: Int) {
+        if (index !in videos.indices) return
+
+        val removedCurrent = index == currentIndex
+
+        videos.removeAt(index)
+        saveVideos()
+
+        if (videos.isEmpty()) {
+            currentIndex = 0
+            player?.stop()
+            player?.clearMediaItems()
+        } else if (removedCurrent) {
+            currentIndex = index.coerceAtMost(videos.lastIndex)
+            playAt(currentIndex)
+        } else if (index < currentIndex) {
+            currentIndex--
+        }
+
+        updateEmptyState()
+
+        Toast.makeText(
+            this,
+            "Video removed from app",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun playAt(index: Int) {
