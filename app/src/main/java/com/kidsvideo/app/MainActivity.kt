@@ -11,22 +11,27 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
-import android.widget.VideoView
 import android.graphics.Color
 import android.graphics.Typeface
 import android.widget.Toast
-import org.json.JSONArray
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
 import kotlin.math.abs
 
 class MainActivity : Activity() {
 
     private lateinit var root: FrameLayout
-    private lateinit var videoView: VideoView
+    private lateinit var textureView: TextureView
     private lateinit var emptyMessage: TextView
     private lateinit var addButton: TextView
 
-    private val videos = mutableListOf<String>()
+    private var player: ExoPlayer? = null
 
+    private val videos = mutableListOf<String>()
     private var currentIndex = 0
     private var downX = 0f
     private var downY = 0f
@@ -46,10 +51,10 @@ class MainActivity : Activity() {
         )
 
         window.navigationBarColor = Color.BLACK
-        window.statusBarColor = Color.BLACK
 
         loadSavedVideos()
         buildScreen()
+        initializePlayer()
 
         if (videos.isNotEmpty()) {
             playAt(currentIndex)
@@ -62,29 +67,8 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
         }
 
-        videoView = VideoView(this).apply {
-
+        textureView = TextureView(this).apply {
             setBackgroundColor(Color.BLACK)
-
-            setOnPreparedListener { player ->
-                player.isLooping = false
-                player.setVolume(1f, 1f)
-                start()
-                updateEmptyState()
-            }
-
-            setOnCompletionListener {
-                nextVideo()
-            }
-
-            setOnErrorListener { _, what, extra ->
-                Toast.makeText(
-                    this@MainActivity,
-                    "Playback error: $what / $extra",
-                    Toast.LENGTH_LONG
-                ).show()
-                true
-            }
 
             setOnTouchListener { _, event ->
 
@@ -101,10 +85,7 @@ class MainActivity : Activity() {
                         val dx = event.x - downX
                         val dy = event.y - downY
 
-                        if (
-                            abs(dy) > 65 &&
-                            abs(dy) > abs(dx)
-                        ) {
+                        if (abs(dy) > 65 && abs(dy) > abs(dx)) {
 
                             if (dy < 0) {
                                 nextVideo()
@@ -122,7 +103,7 @@ class MainActivity : Activity() {
         }
 
         root.addView(
-            videoView,
+            textureView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -130,13 +111,10 @@ class MainActivity : Activity() {
         )
 
         emptyMessage = TextView(this).apply {
-
             text = "No videos yet\nTap + to add videos"
-
             setTextColor(Color.WHITE)
             textSize = 22f
             gravity = Gravity.CENTER
-
             setLineSpacing(8f, 1f)
         }
 
@@ -149,23 +127,18 @@ class MainActivity : Activity() {
         )
 
         addButton = TextView(this).apply {
-
             text = "+"
             textSize = 30f
             gravity = Gravity.CENTER
-
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
-
             setBackgroundColor(0x99000000.toInt())
-
             contentDescription = "Add videos"
+            elevation = 12f
 
             setOnClickListener {
                 openVideoPicker()
             }
-
-            elevation = 12f
         }
 
         val buttonSize =
@@ -189,6 +162,77 @@ class MainActivity : Activity() {
         updateEmptyState()
     }
 
+    private fun initializePlayer() {
+
+        player = ExoPlayer.Builder(this).build().apply {
+
+            setVideoTextureView(textureView)
+
+            addListener(object : Player.Listener {
+
+                override fun onPlaybackStateChanged(
+                    playbackState: Int
+                ) {
+
+                    if (playbackState == Player.STATE_ENDED) {
+                        nextVideo()
+                    }
+                }
+
+                override fun onVideoSizeChanged(
+                    videoSize: VideoSize
+                ) {
+
+                    val width = videoSize.width
+                    val height = videoSize.height
+
+                    if (width <= 0 || height <= 0) return
+
+                    val videoRatio =
+                        (width * videoSize.pixelWidthHeightRatio) / height
+
+                    val screenWidth =
+                        resources.displayMetrics.widthPixels
+
+                    val screenHeight =
+                        resources.displayMetrics.heightPixels
+
+                    val screenRatio =
+                        screenWidth.toFloat() / screenHeight
+
+                    val newWidth: Int
+                    val newHeight: Int
+
+                    if (screenRatio > videoRatio) {
+                        newHeight = screenHeight
+                        newWidth = (screenHeight * videoRatio).toInt()
+                    } else {
+                        newWidth = screenWidth
+                        newHeight = (screenWidth / videoRatio).toInt()
+                    }
+
+                    textureView.layoutParams =
+                        FrameLayout.LayoutParams(
+                            newWidth,
+                            newHeight,
+                            Gravity.CENTER
+                        )
+                }
+
+                override fun onPlayerError(
+                    error: androidx.media3.common.PlaybackException
+                ) {
+
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Video playback error: ${error.errorCodeName}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            })
+        }
+    }
+
     private fun openVideoPicker() {
 
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -208,7 +252,7 @@ class MainActivity : Activity() {
         startActivityForResult(intent, pickVideosRequest)
     }
 
-    @Deprecated("Deprecated by Android")
+    @Deprecated("Kept for compatibility")
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,
@@ -232,8 +276,8 @@ class MainActivity : Activity() {
             }
         }
 
-        data.data?.let {
-            if (selected.isEmpty()) selected.add(it)
+        if (data.clipData == null) {
+            data.data?.let { selected.add(it) }
         }
 
         var added = 0
@@ -257,7 +301,9 @@ class MainActivity : Activity() {
         saveVideos()
 
         if (videos.isNotEmpty()) {
-            currentIndex = 0
+            if (currentIndex !in videos.indices) {
+                currentIndex = 0
+            }
             playAt(currentIndex)
         }
 
@@ -284,35 +330,28 @@ class MainActivity : Activity() {
 
         try {
 
-            videoView.stopPlayback()
+            val uri = Uri.parse(videos[currentIndex])
 
-            videoView.visibility = View.VISIBLE
+            textureView.layoutParams =
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
 
-            videoView.setOnPreparedListener { player ->
+            player?.apply {
 
-                player.isLooping = false
+                stop()
 
-                player.setVolume(1f, 1f)
+                clearMediaItems()
 
-                videoView.start()
+                setMediaItem(MediaItem.fromUri(uri))
 
-                updateEmptyState()
+                prepare()
+
+                playWhenReady = true
             }
 
-            videoView.setOnErrorListener { _, what, extra ->
-
-                Toast.makeText(
-                    this,
-                    "Video error: $what / $extra",
-                    Toast.LENGTH_LONG
-                ).show()
-
-                true
-            }
-
-            videoView.setVideoURI(
-                Uri.parse(videos[currentIndex])
-            )
+            updateEmptyState()
 
         } catch (e: Exception) {
 
@@ -325,14 +364,12 @@ class MainActivity : Activity() {
     }
 
     private fun nextVideo() {
-
         if (videos.isNotEmpty()) {
             playAt(currentIndex + 1)
         }
     }
 
     private fun previousVideo() {
-
         if (videos.isNotEmpty()) {
             playAt(currentIndex - 1)
         }
@@ -350,7 +387,7 @@ class MainActivity : Activity() {
 
         try {
 
-            val array = JSONArray(raw)
+            val array = org.json.JSONArray(raw)
 
             for (i in 0 until array.length()) {
 
@@ -362,14 +399,13 @@ class MainActivity : Activity() {
             }
 
         } catch (_: Exception) {
-
             videos.clear()
         }
     }
 
     private fun saveVideos() {
 
-        val array = JSONArray()
+        val array = org.json.JSONArray()
 
         videos.forEach {
             array.put(it)
@@ -381,27 +417,23 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-
-        if (
-            ::videoView.isInitialized &&
-            videoView.isPlaying
-        ) {
-            videoView.pause()
-        }
-
+        player?.pause()
         super.onPause()
     }
 
     override fun onResume() {
-
         super.onResume()
 
-        if (
-            ::videoView.isInitialized &&
-            videos.isNotEmpty() &&
-            !videoView.isPlaying
-        ) {
-            videoView.start()
+        if (videos.isNotEmpty()) {
+            player?.play()
         }
+    }
+
+    override fun onDestroy() {
+
+        player?.release()
+        player = null
+
+        super.onDestroy()
     }
 }
